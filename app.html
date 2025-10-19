@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Contest Watcher | Codeforces & LeetCode Reminder</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        /* Custom styles for a mobile-like feel */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6; /* Light gray background */
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 0;
+            margin: 0;
+        }
+        #app-container {
+            width: 100%;
+            max-width: 420px; /* Mobile screen size limit */
+            min-height: 100vh;
+            background-color: white;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
+            position: relative;
+        }
+        .platform-icon {
+            filter: drop-shadow(0 1px 1px rgba(0,0,0,0.2));
+        }
+        .cf-color { background-color: #4a86e8; }
+        .lc-color { background-color: #ff9900; }
+        .loading-animation {
+            border-top-color: #f3f4f6;
+            border-left-color: #4f46e5;
+            animation: spinner 0.8s linear infinite;
+        }
+        @keyframes spinner {
+            to { transform: rotate(360deg); }
+        }
+        .card {
+            transition: transform 0.3s ease-in-out, box-shadow 0.3s ease-in-out;
+        }
+        .card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+<div id="app-container" class="relative">
+
+    <!-- Header -->
+    <header class="bg-indigo-600 text-white p-4 sticky top-0 z-10 shadow-lg rounded-b-xl">
+        <h1 class="text-2xl font-extrabold flex items-center justify-between">
+            Contest Watcher
+            <i data-lucide="bell-ring" class="w-6 h-6"></i>
+        </h1>
+        <p class="text-sm font-light opacity-80 mt-1">Upcoming Codeforces & LeetCode Contests</p>
+    </header>
+
+    <!-- Notification Banner (Simulated Push Notification) -->
+    <div id="notification-banner" class="hidden fixed inset-x-0 top-[68px] z-20 mx-auto w-full max-w-420px p-3" style="max-width: 420px;">
+        <div class="bg-red-600 text-white p-4 rounded-lg shadow-2xl flex items-center justify-between animate-pulse">
+            <div class="flex items-center">
+                <i data-lucide="alarm-check" class="w-6 h-6 mr-3"></i>
+                <div>
+                    <div class="font-bold">Contest Starting Soon!</div>
+                    <div id="notification-message" class="text-sm"></div>
+                </div>
+            </div>
+            <button onclick="dismissNotification()" class="p-1 rounded-full hover:bg-red-700 transition">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+    </div>
+
+
+    <!-- Contest List -->
+    <main class="p-4 space-y-4">
+        <div id="loading" class="text-center p-8">
+            <div class="w-10 h-10 border-4 border-gray-200 border-dashed rounded-full loading-animation mx-auto mb-4"></div>
+            <p class="text-gray-600 font-medium">Fetching contest data...</p>
+        </div>
+        
+        <div id="contest-list" class="space-y-3">
+            <!-- Contest cards will be injected here -->
+        </div>
+
+        <div id="error-message" class="hidden bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded" role="alert">
+            <p class="font-bold">Error Fetching Data</p>
+            <p id="error-text" class="text-sm">Could not load contest data. Please check your network connection and try refreshing.</p>
+        </div>
+    </main>
+    
+    <!-- Footer/Settings placeholder -->
+    <footer class="p-4 text-center text-xs text-gray-400">
+        <p>Data refreshed every 60 seconds.</p>
+    </footer>
+
+</div>
+
+<script>
+    // --- Configuration ---
+    const API_URLS = {
+        codeforces: 'https://competeapi.vercel.app/contests/codeforces/',
+        leetcode: 'https://competeapi.vercel.app/contests/leetcode/'
+    };
+    const NOTIFICATION_THRESHOLD_MINUTES = 30; // Show notification if contest starts within this time
+    const REFRESH_INTERVAL_MS = 60000; // 60 seconds
+
+    // --- DOM Elements ---
+    const contestListEl = document.getElementById('contest-list');
+    const loadingEl = document.getElementById('loading');
+    const errorEl = document.getElementById('error-message');
+    const errorTextEl = document.getElementById('error-text');
+    const notificationBannerEl = document.getElementById('notification-banner');
+    const notificationMessageEl = document.getElementById('notification-message');
+    
+    let lastNotifiedContestId = null;
+
+    /**
+     * Generates and downloads an iCalendar (.ics) file for a contest.
+     * This is the closest analog to a system alarm, as it opens the native calendar app on mobile devices.
+     * @param {string} site 
+     * @param {string} title 
+     * @param {number} startTimeMs - Start time in milliseconds.
+     * @param {number} durationMs - Duration in milliseconds.
+     * @param {string} url 
+     */
+    function downloadICS(site, title, startTimeMs, durationMs, url) {
+        const sTime = Number(startTimeMs);
+        const dur = Number(durationMs);
+
+        const startTimeDate = new Date(sTime);
+        const endTimeDate = new Date(sTime + dur);
+
+        // Helper to format date and time for ICS (YYYYMMDDTHHMMSSZ - Z means UTC)
+        const formatICSDate = (date) => {
+            const pad = (num) => (num < 10 ? '0' + num : num);
+            // Must use UTC methods for ICS format
+            return date.getUTCFullYear() +
+                   pad(date.getUTCMonth() + 1) +
+                   pad(date.getUTCDate()) +
+                   'T' +
+                   pad(date.getUTCHours()) +
+                   pad(date.getUTCMinutes()) +
+                   pad(date.getUTCSeconds()) +
+                   'Z';
+        };
+
+        const dtStamp = formatICSDate(new Date());
+        const dtStart = formatICSDate(startTimeDate);
+        const dtEnd = formatICSDate(endTimeDate);
+        
+        const summary = `${site.toUpperCase()} Contest: ${title}`;
+        const description = `Compete in the ${title} on ${site}. Check out the contest here: ${url}`;
+
+        const icsContent = [
+            'BEGIN:VCALENDAR',
+            'VERSION:2.0',
+            'PRODID:-//Gemini/ContestWatcher v1.0//EN',
+            'CALSCALE:GREGORIAN',
+            'BEGIN:VEVENT',
+            'DTSTAMP:' + dtStamp,
+            // Simple unique ID
+            'UID:' + dtStamp + '-' + Math.random().toString(36).substring(2), 
+            'DTSTART:' + dtStart,
+            'DTEND:' + dtEnd,
+            'SUMMARY:' + summary,
+            'DESCRIPTION:' + description,
+            'URL:' + url,
+            'END:VEVENT',
+            'END:VCALENDAR'
+        ].join('\n');
+
+        // Create a Blob and trigger the download
+        const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        // Clean up the file name to avoid invalid characters
+        link.download = `${site.replace(/\s/g, '_')}_${title.replace(/[^a-zA-Z0-9]/g, '')}.ics`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    /**
+     * Helper to convert duration from milliseconds to H:M format.
+     * @param {number} ms - Duration in milliseconds.
+     * @returns {string} Formatted duration string.
+     */
+    function formatDuration(ms) {
+        if (ms < 0) return 'N/A';
+        const totalSeconds = Math.floor(ms / 1000);
+        const hours = Math.floor(totalSeconds / 3600);
+        const minutes = Math.floor((totalSeconds % 3600) / 60);
+
+        if (hours === 0) return `${minutes} min`;
+        if (minutes === 0) return `${hours} hr`;
+        return `${hours} hr ${minutes} min`;
+    }
+
+    /**
+     * Converts a contest object into an HTML card string.
+     * @param {Object} contest - The contest object.
+     * @returns {string} The HTML string for the contest card.
+     */
+    function createContestCard(contest) {
+        // Ensure startTime is a number (in milliseconds)
+        const startTime = new Date(Number(contest.startTime));
+        const now = new Date();
+        const timeDiffMs = startTime.getTime() - now.getTime();
+        
+        // Determine platform styling and info
+        const isCodeforces = contest.site === 'codeforces';
+        const platformName = isCodeforces ? 'Codeforces' : 'LeetCode';
+        const platformText = isCodeforces ? 'text-blue-600' : 'text-orange-500';
+        const platformIcon = isCodeforces ? 'code' : 'list-checks';
+
+        // Time remaining calculation
+        let timeRemainingText;
+        if (timeDiffMs < 0) {
+            // Contest has already started
+            timeRemainingText = `<span class="text-red-500 font-semibold">In Progress</span>`;
+        } else if (timeDiffMs < 24 * 3600 * 1000) {
+            // Less than 24 hours (H:M:S format)
+            const hours = Math.floor(timeDiffMs / (1000 * 60 * 60));
+            const minutes = Math.floor((timeDiffMs % (1000 * 60 * 60)) / (1000 * 60));
+            const seconds = Math.floor((timeDiffMs % (1000 * 60)) / 1000);
+            timeRemainingText = `<span class="text-green-600 font-semibold">${hours}h ${minutes}m ${seconds}s</span>`;
+        } else {
+            // More than 24 hours (D days H hours)
+            const days = Math.floor(timeDiffMs / (1000 * 60 * 60 * 24));
+            const hours = Math.floor((timeDiffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+            timeRemainingText = `${days} day(s) ${hours} hr`;
+        }
+        
+        // Prepare string arguments for the downloadICS function call
+        const siteStr = `'${contest.site}'`;
+        // Escape single quotes in the title for the inline JS function call
+        const titleStr = `'${contest.title.replace(/'/g, "\\'")}'`; 
+        const startTimeMsNum = contest.startTime;
+        const durationMsNum = contest.duration;
+        const urlStr = `'${contest.url}'`;
+
+        const icsButtonHtml = `
+            <button onclick="downloadICS(${siteStr}, ${titleStr}, ${startTimeMsNum}, ${durationMsNum}, ${urlStr})" 
+                class="mt-3 w-full flex items-center justify-center space-x-2 bg-indigo-500 hover:bg-indigo-600 text-white font-semibold py-2 px-4 rounded-lg transition duration-150 shadow-md hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50">
+                <i data-lucide="calendar-plus" class="w-4 h-4"></i>
+                <span>Add to Calendar / Alarm</span>
+            </button>
+        `;
+
+        // Card HTML
+        return `
+            <div id="contest-${contest.site}-${contest.startTime}" class="card bg-white p-4 rounded-xl shadow-md border-b-4 ${isCodeforces ? 'border-blue-500' : 'border-orange-400'}">
+                <div class="flex justify-between items-start mb-2">
+                    <span class="text-xs font-semibold ${platformText} bg-opacity-10 py-1 px-2 rounded-full flex items-center">
+                        <i data-lucide="${platformIcon}" class="w-3 h-3 mr-1"></i>
+                        ${platformName}
+                    </span>
+                    <a href="${contest.url}" target="_blank" rel="noopener noreferrer" class="text-xs text-indigo-500 hover:text-indigo-700 font-medium transition duration-200 flex items-center">
+                        Go to Contest
+                        <i data-lucide="external-link" class="w-3 h-3 ml-1"></i>
+                    </a>
+                </div>
+                <h2 class="text-lg font-bold text-gray-800 mb-2">${contest.title}</h2>
+                
+                <div class="space-y-1 text-sm text-gray-600">
+                    <div class="flex items-center">
+                        <i data-lucide="calendar" class="w-4 h-4 mr-2 text-gray-400"></i>
+                        Start Time: <span class="ml-2 font-medium text-gray-800">${startTime.toLocaleString()}</span>
+                    </div>
+                    <div class="flex items-center">
+                        <i data-lucide="clock" class="w-4 h-4 mr-2 text-gray-400"></i>
+                        Duration: <span class="ml-2 font-medium text-gray-800">${formatDuration(contest.duration)}</span>
+                    </div>
+                    <div class="flex items-center pt-2">
+                        <i data-lucide="hourglass" class="w-4 h-4 mr-2 text-indigo-500"></i>
+                        Starts In: <span id="timer-${contest.startTime}" class="ml-2 font-medium">${timeRemainingText}</span>
+                    </div>
+                    ${icsButtonHtml} <!-- Insert the new button here -->
+                </div>
+            </div>
+        `;
+    }
+    
+    /**
+     * Main function to fetch, process, and display contests.
+     */
+    async function fetchContests() {
+        loadingEl.classList.remove('hidden');
+        errorEl.classList.add('hidden');
+        contestListEl.innerHTML = '';
+        
+        try {
+            const [cfResponse, lcResponse] = await Promise.all([
+                fetch(API_URLS.codeforces).then(res => res.json()),
+                fetch(API_URLS.leetcode).then(res => res.json())
+            ]);
+
+            let allContests = [];
+            
+            // --- Codeforces Parsing ---
+            if (Array.isArray(cfResponse)) {
+                allContests.push(...cfResponse);
+            } else {
+                 console.error("Codeforces API error or unexpected format (Expected Array):", cfResponse);
+            }
+
+            // --- LeetCode Parsing and Normalization ---
+            let leetcodeRawContests = [];
+            
+            // Try fetching from the deepest expected location: data.topTwoContests
+            if (lcResponse && lcResponse.data && lcResponse.data.topTwoContests && Array.isArray(lcResponse.data.topTwoContests)) {
+                leetcodeRawContests = lcResponse.data.topTwoContests;
+            } else if (lcResponse && lcResponse.data && Array.isArray(lcResponse.data)) {
+                // Fallback: data is a direct array
+                leetcodeRawContests = lcResponse.data;
+            } else if (Array.isArray(lcResponse)) {
+                 // Fallback: response is a direct array
+                 leetcodeRawContests = lcResponse;
+            } else {
+                console.error("LeetCode API error or unexpected format:", lcResponse);
+            }
+            
+            // Normalize all retrieved LeetCode contests, fix units, and add them to allContests
+            leetcodeRawContests.forEach(c => {
+                // Determine start time and ensure it's in milliseconds
+                let startTimeMs = Number(c.startTime);
+                // Check if it looks like a seconds timestamp (less than year 2286 in ms)
+                if (startTimeMs > 0 && startTimeMs < 1000000000000) { 
+                    startTimeMs *= 1000;
+                }
+                
+                // Determine duration and ensure it's in milliseconds
+                let durationMs = Number(c.duration);
+                // If duration is less than 10,000 seconds (approx 2.7 hours), it's likely in seconds and needs multiplication.
+                if (durationMs > 0 && durationMs < 10000) { 
+                    durationMs *= 1000;
+                }
+
+                // Push only if we have the critical data points and the contest is valid
+                if (c.title && startTimeMs > 0 && durationMs > 0) {
+                    allContests.push({
+                        site: 'leetcode', // Explicitly set site
+                        title: c.title,
+                        startTime: startTimeMs, 
+                        duration: durationMs, 
+                        url: c.url || 'https://leetcode.com/contest/' // Use a fallback URL
+                    });
+                } else {
+                    console.warn("Skipping malformed or incomplete LeetCode contest entry:", c);
+                }
+            });
+
+
+            // Filter out past contests (still necessary if API includes old ones)
+            const now = new Date().getTime();
+            const futureContests = allContests.filter(c => c.startTime > now);
+            
+            // Sort all contests by start time (earliest first)
+            futureContests.sort((a, b) => a.startTime - b.startTime);
+
+            if (futureContests.length === 0) {
+                contestListEl.innerHTML = '<p class="text-center text-gray-500 p-8">No upcoming contests found at this time.</p>';
+            } else {
+                // Render contests
+                futureContests.forEach(contest => {
+                    contestListEl.innerHTML += createContestCard(contest);
+                });
+                // Check for notifications after rendering
+                checkForNotification(futureContests);
+            }
+
+            // Initialize Lucide icons
+            lucide.createIcons();
+
+        } catch (error) {
+            console.error("Fetch failed:", error);
+            errorEl.classList.remove('hidden');
+            errorTextEl.textContent = `Error: ${error.message}. Please check your network connection and try refreshing.`;
+        } finally {
+            loadingEl.classList.add('hidden');
+        }
+    }
+
+    /**
+     * Checks if any contest is starting soon and shows a notification.
+     * @param {Array<Object>} contests - List of upcoming contests.
+     */
+    function checkForNotification(contests) {
+        const now = new Date().getTime();
+        const thresholdMs = NOTIFICATION_THRESHOLD_MINUTES * 60 * 1000;
+
+        for (const contest of contests) {
+            const timeDiff = Number(contest.startTime) - now;
+            
+            // If contest is within the notification threshold and hasn't been notified yet
+            if (timeDiff > 0 && timeDiff <= thresholdMs && contest.site + contest.startTime !== lastNotifiedContestId) {
+                // Show notification
+                notificationMessageEl.innerHTML = `${contest.title} (${contest.site === 'codeforces' ? 'CF' : 'LC'}) starts in <span class="font-bold">${formatTimeDifference(timeDiff)}</span>!`;
+                notificationBannerEl.classList.remove('hidden');
+                
+                // Store the ID so it doesn't notify again until dismissed or contest is over
+                lastNotifiedContestId = contest.site + contest.startTime; 
+                
+                // Only notify for the soonest one
+                break;
+            }
+        }
+    }
+
+    /**
+     * Updates the countdown timers on the displayed cards.
+     */
+    function updateTimers() {
+        const now = new Date().getTime();
+        const timerSpans = document.querySelectorAll('[id^="timer-"]');
+        let shouldCheckNotification = false;
+
+        timerSpans.forEach(span => {
+            const startTimeMs = parseInt(span.id.replace('timer-', ''), 10);
+            const timeDiffMs = startTimeMs - now;
+
+            if (timeDiffMs < 0) {
+                span.innerHTML = `<span class="text-red-500 font-semibold">In Progress</span>`;
+            } else {
+                span.innerHTML = formatTimeDifference(timeDiffMs);
+                
+                // If the contest is close (less than 30 mins remaining)
+                if (timeDiffMs < NOTIFICATION_THRESHOLD_MINUTES * 60 * 1000) {
+                     shouldCheckNotification = true;
+                }
+            }
+        });
+
+        // Re-check notification state based on timer updates
+        if (shouldCheckNotification) {
+             // We rely on the periodic fetchContests call (every 60s) to perform the full notification check
+        }
+    }
+
+    /**
+     * Formats time difference in milliseconds into H:M:S format.
+     * @param {number} ms - Time difference in milliseconds.
+     * @returns {string} Formatted string (Hh Mm Ss).
+     */
+    function formatTimeDifference(ms) {
+        const totalSeconds = Math.floor(ms / 1000);
+        const hours = Math.floor(totalSeconds / 3600);
+        const minutes = Math.floor((totalSeconds % 3600) / 60);
+        const seconds = totalSeconds % 60;
+        
+        let parts = [];
+        if (hours > 0) parts.push(`${hours}h`);
+        if (minutes > 0 || hours > 0) parts.push(`${minutes}m`); // Always show minutes if hours are present or minutes > 0
+        parts.push(`${seconds}s`);
+        
+        // If it's more than 24 hours, simplify the view
+        if (ms > 24 * 3600 * 1000) {
+            const days = Math.floor(ms / (1000 * 60 * 60 * 24));
+            const remainingHours = Math.floor((ms % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+            return `${days} day(s) ${remainingHours} hr`;
+        }
+
+        return parts.join(' ');
+    }
+    
+    /**
+     * Dismisses the simulated notification banner.
+     */
+    function dismissNotification() {
+        notificationBannerEl.classList.add('hidden');
+    }
+
+    // --- Initialization and Auto-Refresh ---
+    window.onload = function() {
+        fetchContests(); // Initial load
+        
+        // Set up recurring timer update (more frequent than data fetch)
+        setInterval(updateTimers, 1000);
+
+        // Set up recurring data fetch (less frequent)
+        setInterval(fetchContests, REFRESH_INTERVAL_MS);
+    };
+    
+</script>
+
+</body>
+</html>
